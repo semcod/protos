@@ -16,6 +16,7 @@ class DiffKind(str, Enum):
     TYPE_MISMATCH = "TYPE_MISMATCH"
     REQUIRED_MISMATCH = "REQUIRED_MISMATCH"
     REPEATED_MISMATCH = "REPEATED_MISMATCH"
+    UNIT_MISMATCH = "UNIT_MISMATCH"
 
 
 @dataclass
@@ -27,6 +28,8 @@ class DiffEntry:
     proto_type: str | None = None
     severity: str = "INFO"  # "ERROR" | "WARNING" | "INFO"
     suggestion: str = ""
+    legacy_unit: str | None = None
+    proto_unit: str | None = None
 
 
 @dataclass
@@ -98,6 +101,24 @@ def diff_fields(legacy_fields: list[NormalizedField], proto_fields: list[Normali
                     message=f"Repeated/Array mismatch for '{name}': legacy={l_field.repeated}, proto={p_field.repeated}",
                     severity="ERROR",
                     suggestion=f"Set 'repeated' in proto to {l_field.repeated}",
+                )
+            )
+
+        # Check for unit mismatch (e.g. ms vs s, or explicit unit vs missing/null)
+        l_unit = l_field.unit.strip() or None if isinstance(l_field.unit, str) else None
+        p_unit = p_field.unit.strip() or None if isinstance(p_field.unit, str) else None
+        if l_unit != p_unit:
+            entries.append(
+                DiffEntry(
+                    kind=DiffKind.UNIT_MISMATCH,
+                    field_name=name,
+                    message=f"Unit mismatch for '{name}': legacy={l_unit!r}, proto={p_unit!r}",
+                    legacy_type=l_field.norm_type,
+                    proto_type=p_field.norm_type,
+                    severity="ERROR",
+                    suggestion=f"Align unit for '{name}' across legacy ({l_unit!r}) and proto ({p_unit!r}).",
+                    legacy_unit=l_unit,
+                    proto_unit=p_unit,
                 )
             )
 

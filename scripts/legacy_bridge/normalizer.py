@@ -17,6 +17,14 @@ class NormalizedField:
     required: bool
     origin: str         # "proto" | "json_schema" | "pydantic"
     raw_type: str       # original type string
+    unit: str | None = None
+
+
+def _clean_unit(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    cleaned = value.strip()
+    return cleaned or None
 
 
 # Mapping from JSON Schema types to normalized types
@@ -57,11 +65,14 @@ def normalize_json_schema(schema: dict[str, Any], origin: str = "json_schema") -
         norm_type = JSON_SCHEMA_TYPE_MAP.get(raw_type, "object")
         repeated = False
 
+        unit_raw = prop.get("unit") if "unit" in prop else prop.get("x-unit")
         if raw_type == "array":
             repeated = True
             items = prop.get("items", {})
             item_type = items.get("type", "object")
             norm_type = JSON_SCHEMA_TYPE_MAP.get(item_type, "object")
+            if unit_raw is None:
+                unit_raw = items.get("unit") if "unit" in items else items.get("x-unit")
 
         fields.append(
             NormalizedField(
@@ -71,6 +82,7 @@ def normalize_json_schema(schema: dict[str, Any], origin: str = "json_schema") -
                 required=name in required_fields,
                 origin=origin,
                 raw_type=raw_type,
+                unit=_clean_unit(unit_raw),
             )
         )
     return fields
@@ -84,7 +96,8 @@ def normalize_proto_ast(message_ast: dict[str, Any]) -> list[NormalizedField]:
     for f in message_ast.get("fields", []):
         raw_type = f["type"]
         norm_type = PROTO_TYPE_MAP.get(raw_type, "object")
-        
+        unit_raw = f.get("unit") if "unit" in f else f.get("x-unit")
+
         fields.append(
             NormalizedField(
                 name=f["name"],
@@ -93,6 +106,7 @@ def normalize_proto_ast(message_ast: dict[str, Any]) -> list[NormalizedField]:
                 required=True,  # Proto3 fields are technically optional but often treated as required in legacy mappings
                 origin="proto",
                 raw_type=raw_type,
+                unit=_clean_unit(unit_raw),
             )
         )
     return fields
