@@ -14,7 +14,7 @@ class NormalizedField:
     name: str
     norm_type: str      # "string" | "int" | "float" | "bool" | "bytes" | "object" | "array"
     repeated: bool      # True for array / repeated
-    required: bool
+    required: bool | None
     origin: str         # "proto" | "json_schema" | "pydantic"
     raw_type: str       # original type string
     unit: str | None = None
@@ -98,12 +98,21 @@ def normalize_proto_ast(message_ast: dict[str, Any]) -> list[NormalizedField]:
         norm_type = PROTO_TYPE_MAP.get(raw_type, "object")
         unit_raw = f.get("unit") if "unit" in f else f.get("x-unit")
 
+        if type(f.get("required")) is bool:
+            req: bool | None = f["required"]
+        elif f.get("optional") is True or f.get("label") == "optional":
+            req = False
+        elif f.get("label") == "required":
+            req = True
+        else:
+            req = None
+
         fields.append(
             NormalizedField(
                 name=f["name"],
                 norm_type=norm_type,
                 repeated=f.get("repeated", False),
-                required=True,  # Proto3 fields are technically optional but often treated as required in legacy mappings
+                required=req,
                 origin="proto",
                 raw_type=raw_type,
                 unit=_clean_unit(unit_raw),

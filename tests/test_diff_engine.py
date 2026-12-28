@@ -139,3 +139,128 @@ def test_normalize_units_from_json_schema_and_proto_ast():
     assert [e.field_name for e in report.entries] == ["timeout"]
     assert report.entries[0].kind == DiffKind.UNIT_MISMATCH
     assert report.readiness == 0.75
+
+
+def test_required_mismatch_true_vs_false():
+    legacy = [NormalizedField("email", "string", False, True, "json_schema", "string")]
+    proto = [NormalizedField("email", "string", False, False, "proto", "string")]
+
+    report = diff_fields(legacy, proto)
+    assert report.readiness == 0.0
+    assert len(report.entries) == 1
+    entry = report.entries[0]
+    assert entry.kind == DiffKind.REQUIRED_MISMATCH
+    assert entry.severity == "ERROR"
+    assert entry.legacy_required is True
+    assert entry.proto_required is False
+
+
+def test_required_mismatch_false_vs_true():
+    legacy = [NormalizedField("nickname", "string", False, False, "json_schema", "string")]
+    proto = [NormalizedField("nickname", "string", False, True, "proto", "string")]
+
+    report = diff_fields(legacy, proto)
+    assert report.readiness == 0.0
+    assert len(report.entries) == 1
+    entry = report.entries[0]
+    assert entry.kind == DiffKind.REQUIRED_MISMATCH
+    assert entry.severity == "ERROR"
+    assert entry.legacy_required is False
+    assert entry.proto_required is True
+
+
+def test_required_match_true_and_false():
+    legacy = [
+        NormalizedField("id", "string", False, True, "json_schema", "string"),
+        NormalizedField("nickname", "string", False, False, "json_schema", "string"),
+    ]
+    proto = [
+        NormalizedField("id", "string", False, True, "proto", "string"),
+        NormalizedField("nickname", "string", False, False, "proto", "string"),
+    ]
+
+    report = diff_fields(legacy, proto)
+    assert report.readiness == 1.0
+    assert report.entries == []
+
+
+def test_normalize_proto_ast_required_semantics_and_proto3_presence():
+    legacy = normalize_json_schema({
+        "properties": {
+            "id": {"type": "string"},
+            "email": {"type": "string"},
+            "nickname": {"type": "string"},
+            "note": {"type": "string"},
+        },
+        "required": ["id", "email"],
+    })
+    proto = normalize_proto_ast({
+        "fields": [
+            {"name": "id", "type": "string", "required": True},
+            {"name": "email", "type": "string", "optional": True},
+            {"name": "nickname", "type": "string", "required": False},
+            {"name": "note", "type": "string"},
+        ]
+    })
+    by_proto = {f.name: f.required for f in proto}
+    assert by_proto == {"id": True, "email": False, "nickname": False, "note": None}
+
+    default_report = diff_fields(legacy, proto)
+    assert [e.field_name for e in default_report.entries] == ["email"]
+    assert default_report.entries[0].kind == DiffKind.REQUIRED_MISMATCH
+    assert default_report.entries[0].severity == "ERROR"
+    assert default_report.readiness == 0.75
+
+    # Make note required in legacy to test implicit proto3 presence warning
+    legacy_with_req_note = normalize_json_schema({
+        "properties": {
+            "id": {"type": "string"},
+            "note": {"type": "string"},
+        },
+        "required": ["id", "note"],
+    })
+    proto_subset = normalize_proto_ast({
+        "fields": [
+            {"name": "id", "type": "string", "required": True},
+            {"name": "note", "type": "string"},
+        ]
+    })
+    assert diff_fields(legacy_with_req_note, proto_subset).entries == []
+    strict = diff_fields(legacy_with_req_note, proto_subset, check_proto3_presence=True)
+    assert len(strict.entries) == 1
+    assert strict.entries[0].kind == DiffKind.REQUIRED_MISMATCH
+    assert strict.entries[0].field_name == "note"
+    assert strict.entries[0].severity == "WARNING"
+    assert strict.entries[0].legacy_required is True
+    assert strict.entries[0].proto_required is None
+
+
+def test_parse_proto_optional_label_flows_to_required_mismatch(tmp_path):
+    from scripts.parse_proto import parse_proto
+
+    proto_file = tmp_path / "user.proto"
+    proto_file.write_text(
+        'syntax = "proto3";\n'
+        "message User {\n"
+        "  optional string email = 1;\n"
+        "  string id = 2;\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    ast = parse_proto(str(proto_file))
+    proto_fields = normalize_proto_ast(ast["messages"][0])
+    by_name = {f.name: f.required for f in proto_fields}
+    assert by_name == {"email": False, "id": None}
+
+    legacy_fields = normalize_json_schema({
+        "properties": {
+            "email": {"type": "string"},
+            "id": {"type": "string"},
+        },
+        "required": ["email", "id"],
+    })
+    report = diff_fields(legacy_fields, proto_fields)
+    assert [e.field_name for e in report.entries] == ["email"]
+    assert report.entries[0].kind == DiffKind.REQUIRED_MISMATCH
+    assert report.entries[0].severity == "ERROR"
+    assert report.readiness == 0.5

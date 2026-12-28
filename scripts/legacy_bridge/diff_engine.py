@@ -30,6 +30,8 @@ class DiffEntry:
     suggestion: str = ""
     legacy_unit: str | None = None
     proto_unit: str | None = None
+    legacy_required: bool | None = None
+    proto_required: bool | None = None
 
 
 @dataclass
@@ -38,7 +40,12 @@ class DiffReport:
     readiness: float  # 0.0 - 1.0
 
 
-def diff_fields(legacy_fields: list[NormalizedField], proto_fields: list[NormalizedField]) -> DiffReport:
+def diff_fields(
+    legacy_fields: list[NormalizedField],
+    proto_fields: list[NormalizedField],
+    *,
+    check_proto3_presence: bool = False,
+) -> DiffReport:
     """
     Compare two lists of normalized fields and return a report.
     """
@@ -119,6 +126,36 @@ def diff_fields(legacy_fields: list[NormalizedField], proto_fields: list[Normali
                     suggestion=f"Align unit for '{name}' across legacy ({l_unit!r}) and proto ({p_unit!r}).",
                     legacy_unit=l_unit,
                     proto_unit=p_unit,
+                )
+            )
+
+        # Check for requiredness mismatch (JSON Schema vs Proto3 semantics)
+        if type(l_field.required) is bool and type(p_field.required) is bool and l_field.required != p_field.required:
+            entries.append(
+                DiffEntry(
+                    kind=DiffKind.REQUIRED_MISMATCH,
+                    field_name=name,
+                    message=f"Requiredness mismatch for '{name}': legacy={l_field.required}, proto={p_field.required}",
+                    legacy_type=l_field.norm_type,
+                    proto_type=p_field.norm_type,
+                    severity="ERROR",
+                    suggestion=f"Align requiredness for '{name}' across legacy ({l_field.required}) and proto ({p_field.required}).",
+                    legacy_required=l_field.required,
+                    proto_required=p_field.required,
+                )
+            )
+        elif check_proto3_presence and l_field.required is True and p_field.required is None:
+            entries.append(
+                DiffEntry(
+                    kind=DiffKind.REQUIRED_MISMATCH,
+                    field_name=name,
+                    message=f"Required legacy field '{name}' maps to proto3 implicit-presence field (required=None)",
+                    legacy_type=l_field.norm_type,
+                    proto_type=p_field.norm_type,
+                    severity="WARNING",
+                    suggestion=f"Enforce presence/validation for required field '{name}' in proto3 or mark explicit requiredness.",
+                    legacy_required=True,
+                    proto_required=None,
                 )
             )
 

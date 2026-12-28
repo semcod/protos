@@ -52,6 +52,7 @@ class Field:
     type: str
     number: int
     repeated: bool = False
+    optional: bool = False
     map_key_type: str | None = None
     map_value_type: str | None = None
 
@@ -226,6 +227,7 @@ def _handle_message_fields(code: str, active: Message) -> bool:
                 type=SCALAR_TYPE_MAP.get(ftype, ftype),
                 number=int(fnumber),
                 repeated=label == "repeated",
+                optional=label == "optional",
             )
         )
         return True
